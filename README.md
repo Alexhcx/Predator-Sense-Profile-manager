@@ -15,6 +15,8 @@ Aplicativo desktop para Windows criado para adicionar e organizar jogos/aplicati
   - Como o PredatorSense ativa o **primeiro** perfil da lista que der match no executável, o app avisa quando um jogo já está em outro perfil e oferece movê-lo automaticamente.
 - **Sem limite artificial de 12 apps por perfil:**
   - A UI oficial bloqueia acima de 12 apps, mas o monitor do PredatorSense aceita quantos você quiser.
+- **Seletor de idioma (`PT-BR` e `EN`):**
+  - Alterne entre **Português (PT-BR)** e **English (EN)** em tempo real pelo menu no topo da janela; a escolha fica salva automaticamente em `%LOCALAPPDATA%\PredatorProfileManager\settings.json`.
 
 ## Como executar
 
@@ -37,3 +39,7 @@ O executável final será criado em `dist\PredatorProfileManager.exe` (sem preci
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
+
+## Licença
+
+Este projeto é distribuído sob a licença **GNU General Public License v3.0 (GPL-3.0)**. Consulte o arquivo [LICENSE](LICENSE) para mais detalhes.

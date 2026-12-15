@@ -21,6 +21,8 @@ from typing import Any, Callable
 
 import paho.mqtt.client as mqtt
 
+from .i18n import tr
+
 
 DEFAULT_PORT_START = 15150
 DEFAULT_PORT_SCAN_COUNT = 6
@@ -224,7 +226,7 @@ class PredatorMqttClient:
     ) -> Any:
         """Invoke a PredatorSense DDSC method over MQTT RPC and return its result."""
         if not self.is_connected or self._client is None:
-            raise PredatorMqttError("Não conectado ao broker MQTT do PredatorSense.")
+            raise PredatorMqttError(tr("err_mqtt_not_connected"))
 
         with self._lock:
             self._call_counter += 1
@@ -242,18 +244,20 @@ class PredatorMqttClient:
         if info.rc != mqtt.MQTT_ERR_SUCCESS:
             with self._lock:
                 self._pending.pop(call_id, None)
-            raise PredatorMqttError(f"Falha ao publicar RPC MQTT (rc={info.rc}).")
+            raise PredatorMqttError(tr("err_mqtt_publish", rc=info.rc))
 
         if not event.wait(timeout=timeout):
             with self._lock:
                 self._pending.pop(call_id, None)
             raise PredatorMqttError(
-                f"Timeout aguardando resposta de {module_name}.{func_name}."
+                tr("err_mqtt_timeout", module=module_name, func=func_name)
             )
 
         resp = box[0]
         if resp.get("reason") == "noImplement":
-            raise PredatorMqttError(f"Método não implementado: {module_name}.{func_name}")
+            raise PredatorMqttError(
+                tr("err_mqtt_not_impl", module=module_name, func=func_name)
+            )
         return resp.get("result")
 
     # High-level PredatorSense helpers
@@ -261,7 +265,7 @@ class PredatorMqttClient:
     def get_scenario(self, timeout: float = 4.0) -> dict[str, Any]:
         result = self.call_ddsc("scenario", "getScenario", [], timeout=timeout)
         if not isinstance(result, dict):
-            raise PredatorMqttError("Resposta inválida de scenario.getScenario().")
+            raise PredatorMqttError(tr("err_mqtt_invalid_scenario"))
         return result
 
     def set_and_save_scenario(self, scenario: dict[str, Any], timeout: float = 4.0) -> None:

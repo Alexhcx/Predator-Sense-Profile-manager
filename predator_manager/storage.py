@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from .i18n import tr
 from .models import (
     ConflictInfo,
     SyncState,
@@ -71,11 +72,11 @@ class PredatorSenseStore:
         self.sync_state.live_connected = connected
         self.sync_state.mqtt_port = self.mqtt.port
         if connected:
-            self.sync_state.last_message = (
-                f"Conectado ao PredatorSense ao vivo (porta {self.mqtt.port})"
+            self.sync_state.last_message = tr(
+                "sync_connected_live", port=self.mqtt.port
             )
         else:
-            self.sync_state.last_message = "PredatorSense não detectado — modo offline (JSON)"
+            self.sync_state.last_message = tr("sync_not_detected_offline")
         return connected
 
     def disconnect(self) -> None:
@@ -94,15 +95,15 @@ class PredatorSenseStore:
                 self.user_apps = copy.deepcopy(self.mqtt.get_user_apps())
                 self.sync_state.live_connected = True
                 self.sync_state.mqtt_port = self.mqtt.port
-                self.sync_state.last_message = (
-                    f"Sincronizado ao vivo com PredatorSense (porta {self.mqtt.port})"
+                self.sync_state.last_message = tr(
+                    "sync_loaded_live", port=self.mqtt.port
                 )
                 return self.sync_state
             except PredatorMqttError as exc:
                 self.mqtt.disconnect()
                 self.sync_state.live_connected = False
                 self.sync_state.mqtt_port = None
-                self.sync_state.last_message = f"Fallback offline ({exc})"
+                self.sync_state.last_message = tr("sync_fallback_offline", err=exc)
 
         # Offline fallback: read JSON directly from ProfilePool
         self._load_offline()
@@ -111,18 +112,18 @@ class PredatorSenseStore:
     def _load_offline(self) -> None:
         if not self.config_path.exists():
             raise PredatorStorageError(
-                f"Arquivo de configuração do PredatorSense não encontrado:\n{self.config_path}"
+                tr("err_config_not_found", path=self.config_path)
             )
         try:
             config_data = json.loads(self.config_path.read_text(encoding="utf-8-sig"))
         except Exception as exc:
-            raise PredatorStorageError(f"Erro ao ler {self.config_path}: {exc}") from exc
+            raise PredatorStorageError(
+                tr("err_config_read", path=self.config_path, err=exc)
+            ) from exc
 
         scenario = config_data.get("Scenario")
         if not isinstance(scenario, dict) or not isinstance(scenario.get("profiles"), list):
-            raise PredatorStorageError(
-                "Estrutura 'Scenario.profiles' não encontrada em config.json."
-            )
+            raise PredatorStorageError(tr("err_scenario_missing"))
         self.scenario = copy.deepcopy(scenario)
 
         if self.user_apps_path.exists():
@@ -137,14 +138,19 @@ class PredatorSenseStore:
         self.sync_state.live_connected = False
         self.sync_state.mqtt_port = None
         if not self.sync_state.last_message:
-            self.sync_state.last_message = "Carregado em modo offline (JSON)"
+            self.sync_state.last_message = tr("sync_loaded_offline")
 
-    def create_backup(self) -> Path | None:
+    def create_backup(self, manual: bool = False) -> Path | None:
         """Create a timestamped backup of config.json and UserAppInfo.json."""
         if not self.config_path.exists():
+            if manual:
+                raise PredatorStorageError(
+                    tr("err_config_not_found", path=self.config_path)
+                )
             return None
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")[:-3]
-        dest_dir = self.backup_root / timestamp
+        folder_name = f"{timestamp}_manual" if manual else timestamp
+        dest_dir = self.backup_root / folder_name
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         shutil.copy2(self.config_path, dest_dir / "config.json")
@@ -179,7 +185,7 @@ class PredatorSenseStore:
         """Restore config.json and UserAppInfo.json from a backup directory."""
         src_cfg = backup_dir / "config.json"
         if not src_cfg.exists():
-            raise PredatorStorageError(f"Backup inválido: {src_cfg} não encontrado.")
+            raise PredatorStorageError(tr("err_backup_invalid", path=src_cfg))
 
         # Backup current state before overwriting
         self.create_backup()
@@ -189,7 +195,7 @@ class PredatorSenseStore:
         if not isinstance(restored_scenario, dict) or not isinstance(
             restored_scenario.get("profiles"), list
         ):
-            raise PredatorStorageError("Backup não contém estrutura 'Scenario.profiles' válida.")
+            raise PredatorStorageError(tr("err_backup_no_scenario"))
 
         src_apps = backup_dir / "UserAppInfo.json"
         restored_apps: list[dict[str, Any]] = []
@@ -205,8 +211,8 @@ class PredatorSenseStore:
             try:
                 self.mqtt.set_and_save_scenario(self.scenario)
                 self.mqtt.set_user_apps(self.user_apps)
-                self.sync_state.last_message = (
-                    f"Backup {backup_dir.name} restaurado ao vivo no PredatorSense"
+                self.sync_state.last_message = tr(
+                    "sync_backup_restored_live", name=backup_dir.name
                 )
                 return self.sync_state
             except PredatorMqttError:
@@ -223,12 +229,15 @@ class PredatorSenseStore:
                 self.user_apps_path,
                 json.dumps(restored_apps, ensure_ascii=False, separators=(",", ":")),
             )
-        self.sync_state.last_message = f"Backup {backup_dir.name} restaurado em modo offline"
+        self.sync_state.last_message = tr(
+            "sync_backup_restored_offline", name=backup_dir.name
+        )
         return self.sync_state
 
     def save(self) -> SyncState:
         """Persist current scenario & user_apps via live MQTT or offline JSON."""
         self.create_backup()
+        lost_live = False
 
         if self.mqtt.is_connected:
             try:
@@ -236,25 +245,24 @@ class PredatorSenseStore:
                 self.mqtt.set_user_apps(self.user_apps)
                 self.sync_state.live_connected = True
                 self.sync_state.mqtt_port = self.mqtt.port
-                self.sync_state.last_message = (
-                    f"Salvo e sincronizado ao vivo (porta {self.mqtt.port})"
+                self.sync_state.last_message = tr(
+                    "sync_saved_live", port=self.mqtt.port
                 )
                 return self.sync_state
             except PredatorMqttError as exc:
                 self.mqtt.disconnect()
                 self.sync_state.live_connected = False
                 self.sync_state.mqtt_port = None
-                self.sync_state.last_message = (
-                    f"Conexão ao vivo perdida ({exc}); salvo direto no JSON"
-                )
+                self.sync_state.last_message = tr("sync_lost_live_saved_json", err=exc)
+                lost_live = True
 
-        self._save_offline()
+        self._save_offline(preserve_message=lost_live)
         return self.sync_state
 
-    def _save_offline(self) -> None:
+    def _save_offline(self, preserve_message: bool = False) -> None:
         if not self.config_path.exists():
             raise PredatorStorageError(
-                f"Arquivo não encontrado para gravação: {self.config_path}"
+                tr("err_config_write_missing", path=self.config_path)
             )
         config_data = json.loads(self.config_path.read_text(encoding="utf-8-sig"))
         config_data["Scenario"] = copy.deepcopy(self.scenario)
@@ -268,10 +276,8 @@ class PredatorSenseStore:
             self.user_apps_path,
             json.dumps(self.user_apps, ensure_ascii=False, separators=(",", ":")),
         )
-        if not self.sync_state.last_message.startswith("Conexão ao vivo"):
-            self.sync_state.last_message = (
-                "Salvo no config.json (será carregado quando o PredatorSense abrir)"
-            )
+        if not preserve_message:
+            self.sync_state.last_message = tr("sync_saved_offline")
 
     @staticmethod
     def _atomic_write_text(target: Path, content: str) -> None:

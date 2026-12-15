@@ -4,14 +4,27 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QFileInfo, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent, QKeySequence, QShortcut
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QDragEnterEvent,
+    QDragLeaveEvent,
+    QDragMoveEvent,
+    QDropEvent,
+    QIcon,
+    QKeySequence,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFileDialog,
     QFileIconProvider,
@@ -30,10 +43,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..i18n import SUPPORTED_LANGUAGES, get_language, set_language, tr
 from ..models import profile_summary
 from ..scanner import resolve_dropped_paths
 from ..storage import PredatorSenseStore, PredatorStorageError
 from .folder_scan_dialog import FolderScanDialog
+
+
+def get_asset_path(filename: str) -> Path:
+    """Resolve an asset file path both in source tree and inside PyInstaller bundle."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidate = Path(meipass) / "predator_manager" / "assets" / filename
+        if candidate.exists():
+            return candidate
+    return Path(__file__).resolve().parent.parent / "assets" / filename
 
 
 def _extract_local_paths(mime_data) -> list[str]:
@@ -64,18 +88,22 @@ class DropZoneWidget(QFrame):
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(3)
 
-        title = QLabel("⬇  Arraste arquivos .exe, atalhos (.lnk / Steam .url) ou pastas de jogos aqui")
-        title.setObjectName("DropZoneTitle")
-        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(title)
+        self.title_lbl = QLabel()
+        self.title_lbl.setObjectName("DropZoneTitle")
+        self.title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.title_lbl)
 
-        hint = QLabel(
-            "Pastas e atalhos da Steam abrem o scanner inteligente (detecta *-Win64-Shipping.exe automaticamente). Você também pode soltar direto em um perfil na barra lateral."
-        )
-        hint.setObjectName("DropZoneHint")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
+        self.hint_lbl = QLabel()
+        self.hint_lbl.setObjectName("DropZoneHint")
+        self.hint_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.hint_lbl.setWordWrap(True)
+        layout.addWidget(self.hint_lbl)
+
+        self.retranslate_ui()
+
+    def retranslate_ui(self) -> None:
+        self.title_lbl.setText(tr("drop_zone_title"))
+        self.hint_lbl.setText(tr("drop_zone_hint"))
 
     def _set_drag_active(self, active: bool) -> None:
         if self.property("dragActive") != active:
@@ -156,6 +184,7 @@ class AppsDropListWidget(QListWidget):
         self.setAcceptDrops(True)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setIconSize(QSize(26, 26))
+        self.setSpacing(6)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if _extract_local_paths(event.mimeData()):
@@ -204,7 +233,7 @@ class ProfileCardWidget(QWidget):
         top.addWidget(name_lbl, 1)
 
         if is_active:
-            active_pill = QLabel("ATIVO")
+            active_pill = QLabel(tr("pill_active"))
             active_pill.setStyleSheet(
                 "background-color: rgba(0, 212, 255, 0.2); color: #38e8ff; "
                 "border: 1px solid rgba(0, 212, 255, 0.5); border-radius: 6px; "
@@ -212,7 +241,7 @@ class ProfileCardWidget(QWidget):
             )
             top.addWidget(active_pill)
         elif is_default_selected:
-            sel_pill = QLabel("PADRÃO")
+            sel_pill = QLabel(tr("pill_default"))
             sel_pill.setStyleSheet(
                 "background-color: rgba(148, 163, 184, 0.16); color: #cbd5e1; "
                 "border-radius: 6px; padding: 1px 6px; font-size: 10px; font-weight: 600;"
@@ -223,9 +252,13 @@ class ProfileCardWidget(QWidget):
         bottom = QHBoxLayout()
         bottom.setSpacing(8)
 
-        count_text = f"{app_count} app" if app_count == 1 else f"{app_count} apps"
+        count_text = (
+            tr("profile_app_singular", count=app_count)
+            if app_count == 1
+            else tr("profile_app_plural", count=app_count)
+        )
         if app_count > 12:
-            count_text += "  • sem limite!"
+            count_text += tr("profile_unlimited_suffix")
         count_lbl = QLabel(count_text)
         count_lbl.setStyleSheet(
             "font-size: 11px; color: #38e8ff;"
@@ -234,7 +267,7 @@ class ProfileCardWidget(QWidget):
         )
         bottom.addWidget(count_lbl, 1)
 
-        auto_lbl = QLabel("Auto: ON" if enabled else "Auto: OFF")
+        auto_lbl = QLabel(tr("auto_on") if enabled else tr("auto_off"))
         auto_lbl.setStyleSheet(
             "font-size: 11px; font-weight: 600; color: #4ade80;"
             if enabled
@@ -244,48 +277,114 @@ class ProfileCardWidget(QWidget):
         layout.addLayout(bottom)
 
 
-class BackupRestoreDialog(QDialog):
-    """Dialog to browse and restore automatic backups of PredatorSense config."""
+def _format_backup_label(backup_dir: Path) -> str:
+    """Format a backup folder name (YYYY-MM-DD_HH-MM-SS_mmm[_manual]) for display."""
+    raw = backup_dir.name
+    is_manual = raw.endswith("_manual")
+    base = raw[: -len("_manual")] if is_manual else raw
+    parts = base.split("_")
+    if len(parts) >= 2:
+        date_part = parts[0]
+        time_part = parts[1].replace("-", ":")
+        display_ts = f"{date_part}  {time_part}"
+    else:
+        display_ts = base.replace("_", " ")
+    tag = tr("dlg_backup_tag_manual") if is_manual else tr("dlg_backup_tag_auto")
+    return f"{display_ts}   •   {tag}"
 
-    def __init__(self, backups: list[Path], parent=None) -> None:
+
+class BackupRestoreDialog(QDialog):
+    """Dialog to create manual backups and browse/restore snapshots."""
+
+    def __init__(self, store: PredatorSenseStore, parent=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Restaurar Backup")
-        self.resize(460, 340)
+        self.store = store
+        self.setWindowTitle(tr("dlg_backup_title"))
+        self.resize(560, 400)
         self.selected_backup: Path | None = None
+        self.created_backup_label: str | None = None
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
 
-        lbl = QLabel(
-            "Um backup automático é salvo antes de cada alteração.\nSelecione um ponto para restaurar:"
-        )
+        lbl = QLabel(tr("dlg_backup_desc"))
         lbl.setObjectName("ProfileMeta")
         lbl.setWordWrap(True)
         layout.addWidget(lbl)
 
         self.list_widget = QListWidget()
         self.list_widget.setObjectName("AppsList")
-        for b in backups:
-            item = QListWidgetItem(b.name.replace("_", " "))
-            item.setData(Qt.ItemDataRole.UserRole, str(b))
-            self.list_widget.addItem(item)
-        if backups:
-            self.list_widget.setCurrentRow(0)
+        self.list_widget.setSpacing(6)
+        self.list_widget.itemSelectionChanged.connect(self._update_buttons)
         layout.addWidget(self.list_widget, 1)
 
-        btns = QHBoxLayout()
-        btns.addStretch(1)
-        cancel_btn = QPushButton("Cancelar")
-        cancel_btn.clicked.connect(self.reject)
-        btns.addWidget(cancel_btn)
+        self.empty_label = QLabel(tr("dlg_backup_empty"))
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setObjectName("DropZoneHint")
+        self.empty_label.setWordWrap(True)
+        layout.addWidget(self.empty_label)
 
-        restore_btn = QPushButton("Restaurar Selecionado")
-        restore_btn.setObjectName("PrimaryButton")
-        restore_btn.setEnabled(len(backups) > 0)
-        restore_btn.clicked.connect(self._on_restore)
-        btns.addWidget(restore_btn)
+        self.feedback_label = QLabel("")
+        self.feedback_label.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: 600;")
+        self.feedback_label.setVisible(False)
+        layout.addWidget(self.feedback_label)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+
+        self.create_btn = QPushButton(tr("dlg_backup_btn_create"))
+        self.create_btn.clicked.connect(self._on_create_manual_backup)
+        btns.addWidget(self.create_btn)
+
+        btns.addStretch(1)
+
+        close_btn = QPushButton(tr("btn_close"))
+        close_btn.clicked.connect(self.reject)
+        btns.addWidget(close_btn)
+
+        self.restore_btn = QPushButton(tr("dlg_backup_btn_restore"))
+        self.restore_btn.setObjectName("PrimaryButton")
+        self.restore_btn.clicked.connect(self._on_restore)
+        btns.addWidget(self.restore_btn)
         layout.addLayout(btns)
+
+        self._populate_backups()
+
+    def _populate_backups(self, select_path: Path | None = None) -> None:
+        backups = self.store.list_backups()
+        self.list_widget.clear()
+
+        select_row = 0 if backups else -1
+        for idx, b in enumerate(backups):
+            item = QListWidgetItem(_format_backup_label(b))
+            item.setData(Qt.ItemDataRole.UserRole, str(b))
+            item.setSizeHint(QSize(0, 40))
+            self.list_widget.addItem(item)
+            if select_path is not None and b == select_path:
+                select_row = idx
+
+        has_backups = len(backups) > 0
+        self.empty_label.setVisible(not has_backups)
+        if select_row >= 0:
+            self.list_widget.setCurrentRow(select_row)
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        self.restore_btn.setEnabled(self.list_widget.currentItem() is not None)
+
+    def _on_create_manual_backup(self) -> None:
+        try:
+            created = self.store.create_backup(manual=True)
+        except PredatorStorageError as exc:
+            QMessageBox.critical(self, tr("dlg_error_backup_title"), str(exc))
+            return
+        if created is not None:
+            label = _format_backup_label(created)
+            self.created_backup_label = label
+            self._populate_backups(select_path=created)
+            self.feedback_label.setText(f"✓ {tr('dlg_backup_created', label=label)}")
+            self.feedback_label.setVisible(True)
 
     def _on_restore(self) -> None:
         item = self.list_widget.currentItem()
@@ -299,14 +398,22 @@ class MainWindow(QMainWindow):
 
     external_scenario_updated = Signal()
 
-    def __init__(self, store: PredatorSenseStore | None = None) -> None:
+    def __init__(
+        self,
+        store: PredatorSenseStore | None = None,
+        persist_language: bool = True,
+    ) -> None:
         super().__init__()
-        self.setWindowTitle("PredatorSense Profile Manager")
         self.resize(1040, 680)
         self.setMinimumSize(820, 540)
 
+        icon_path = get_asset_path("app_icon.ico")
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
+
         self._icon_provider = QFileIconProvider()
         self._current_profile_index: int = -1
+        self._persist_language = persist_language
 
         self.store = store or PredatorSenseStore(
             on_external_scenario_change=self._on_mqtt_external_change
@@ -314,6 +421,7 @@ class MainWindow(QMainWindow):
         self.external_scenario_updated.connect(self._refresh_ui_from_store)
 
         self._build_ui()
+        self.retranslate_ui()
         self._setup_shortcuts()
         self._load_initial()
 
@@ -332,39 +440,59 @@ class MainWindow(QMainWindow):
         header.setObjectName("HeaderBar")
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(18, 12, 18, 12)
-        header_layout.setSpacing(12)
+        header_layout.setSpacing(10)
+
+        brand_icon_path = get_asset_path("app_icon.png")
+        if brand_icon_path.exists():
+            icon_lbl = QLabel()
+            pix = QPixmap(str(brand_icon_path)).scaled(
+                36,
+                36,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            icon_lbl.setPixmap(pix)
+            icon_lbl.setFixedSize(36, 36)
+            header_layout.addWidget(icon_lbl)
 
         brand_col = QVBoxLayout()
         brand_col.setSpacing(1)
-        title_lbl = QLabel("PREDATOR PROFILE MANAGER")
-        title_lbl.setObjectName("AppTitle")
-        brand_col.addWidget(title_lbl)
+        self.title_lbl = QLabel()
+        self.title_lbl.setObjectName("AppTitle")
+        brand_col.addWidget(self.title_lbl)
 
-        sub_lbl = QLabel("Gerenciador rápido de jogos e apps para perfis do Acer PredatorSense")
-        sub_lbl.setObjectName("AppSubtitle")
-        brand_col.addWidget(sub_lbl)
+        self.sub_lbl = QLabel()
+        self.sub_lbl.setObjectName("AppSubtitle")
+        brand_col.addWidget(self.sub_lbl)
         header_layout.addLayout(brand_col)
 
         header_layout.addStretch(1)
 
-        self.status_badge = QLabel("Conectando...")
+        self.status_badge = QLabel()
         self.status_badge.setObjectName("StatusBadgeOffline")
         header_layout.addWidget(self.status_badge)
 
-        self.reconnect_btn = QPushButton("Reconectar")
-        self.reconnect_btn.setToolTip("Tenta conectar ao PredatorSense em execução (MQTT ao vivo)")
+        self.lang_combo = QComboBox()
+        self.lang_combo.setObjectName("LangSelector")
+        for code, label in SUPPORTED_LANGUAGES:
+            self.lang_combo.addItem(label, code)
+        current_idx = self.lang_combo.findData(get_language())
+        if current_idx >= 0:
+            self.lang_combo.setCurrentIndex(current_idx)
+        self.lang_combo.currentIndexChanged.connect(self._on_language_changed)
+        header_layout.addWidget(self.lang_combo)
+
+        self.reconnect_btn = QPushButton()
         self.reconnect_btn.clicked.connect(self._on_reconnect)
         header_layout.addWidget(self.reconnect_btn)
 
-        reload_btn = QPushButton("Recarregar")
-        reload_btn.setToolTip("Recarrega os perfis do PredatorSense")
-        reload_btn.clicked.connect(self._on_reload)
-        header_layout.addWidget(reload_btn)
+        self.reload_btn = QPushButton()
+        self.reload_btn.clicked.connect(self._on_reload)
+        header_layout.addWidget(self.reload_btn)
 
-        backup_btn = QPushButton("Backups")
-        backup_btn.setToolTip("Restaurar backup automático do config.json")
-        backup_btn.clicked.connect(self._on_open_backups)
-        header_layout.addWidget(backup_btn)
+        self.backup_btn = QPushButton()
+        self.backup_btn.clicked.connect(self._on_open_backups)
+        header_layout.addWidget(self.backup_btn)
 
         outer.addWidget(header)
 
@@ -381,14 +509,14 @@ class MainWindow(QMainWindow):
         sb_layout.setContentsMargins(12, 14, 12, 12)
         sb_layout.setSpacing(8)
 
-        sb_header = QLabel("PERFIS DO PREDATORSENSE")
-        sb_header.setObjectName("SectionHeader")
-        sb_layout.addWidget(sb_header)
+        self.sb_header = QLabel()
+        self.sb_header.setObjectName("SectionHeader")
+        sb_layout.addWidget(self.sb_header)
 
-        sb_tip = QLabel("Dica: solte .exe, atalhos ou pastas direto em qualquer perfil abaixo.")
-        sb_tip.setObjectName("DropZoneHint")
-        sb_tip.setWordWrap(True)
-        sb_layout.addWidget(sb_tip)
+        self.sb_tip = QLabel()
+        self.sb_tip.setObjectName("DropZoneHint")
+        self.sb_tip.setWordWrap(True)
+        sb_layout.addWidget(self.sb_tip)
 
         self.profile_list = ProfileDropListWidget()
         self.profile_list.currentRowChanged.connect(self._on_profile_selected)
@@ -411,7 +539,7 @@ class MainWindow(QMainWindow):
 
         prof_info_col = QVBoxLayout()
         prof_info_col.setSpacing(3)
-        self.profile_title_lbl = QLabel("Selecione um perfil")
+        self.profile_title_lbl = QLabel()
         self.profile_title_lbl.setObjectName("ProfileTitle")
         prof_info_col.addWidget(self.profile_title_lbl)
 
@@ -420,10 +548,7 @@ class MainWindow(QMainWindow):
         prof_info_col.addWidget(self.profile_meta_lbl)
         prof_card_layout.addLayout(prof_info_col, 1)
 
-        self.enabled_cb = QCheckBox("Troca automática ativada")
-        self.enabled_cb.setToolTip(
-            "Quando ativado, o PredatorSense muda automaticamente para este perfil ao abrir um dos apps listados."
-        )
+        self.enabled_cb = QCheckBox()
         self.enabled_cb.clicked.connect(self._on_toggle_enabled)
         prof_card_layout.addWidget(self.enabled_cb)
 
@@ -433,19 +558,18 @@ class MainWindow(QMainWindow):
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
 
-        self.add_exe_btn = QPushButton("+ Adicionar .exe / .lnk")
+        self.add_exe_btn = QPushButton()
         self.add_exe_btn.setObjectName("PrimaryButton")
         self.add_exe_btn.clicked.connect(self._on_browse_files)
         toolbar.addWidget(self.add_exe_btn)
 
-        self.scan_folder_btn = QPushButton("Buscar em Pasta de Jogo...")
+        self.scan_folder_btn = QPushButton()
         self.scan_folder_btn.clicked.connect(self._on_browse_folder)
         toolbar.addWidget(self.scan_folder_btn)
 
         toolbar.addStretch(1)
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("Filtrar jogos neste perfil...")
         self.search_input.setFixedWidth(240)
         self.search_input.textChanged.connect(self._refresh_apps_list)
         toolbar.addWidget(self.search_input)
@@ -469,23 +593,23 @@ class MainWindow(QMainWindow):
         bottom_bar = QHBoxLayout()
         bottom_bar.setSpacing(8)
 
-        self.apps_count_lbl = QLabel("0 aplicativos")
+        self.apps_count_lbl = QLabel()
         self.apps_count_lbl.setObjectName("ProfileMeta")
         bottom_bar.addWidget(self.apps_count_lbl)
 
         bottom_bar.addStretch(1)
 
-        self.move_btn = QPushButton("Mover para perfil ▾")
+        self.move_btn = QPushButton()
         self.move_btn.setEnabled(False)
         self.move_btn.clicked.connect(self._on_move_button_clicked)
         bottom_bar.addWidget(self.move_btn)
 
-        self.open_dir_btn = QPushButton("Abrir Pasta")
+        self.open_dir_btn = QPushButton()
         self.open_dir_btn.setEnabled(False)
         self.open_dir_btn.clicked.connect(self._on_open_selected_folder)
         bottom_bar.addWidget(self.open_dir_btn)
 
-        self.remove_btn = QPushButton("Remover Selecionados")
+        self.remove_btn = QPushButton()
         self.remove_btn.setObjectName("DangerButton")
         self.remove_btn.setEnabled(False)
         self.remove_btn.clicked.connect(self._on_remove_selected)
@@ -497,7 +621,51 @@ class MainWindow(QMainWindow):
         splitter.setSizes([280, 760])
         outer.addWidget(splitter, 1)
 
-        self.statusBar().showMessage("Pronto.")
+        self.statusBar().showMessage(tr("status_ready"))
+
+    def retranslate_ui(self) -> None:
+        """Apply active language strings to every static and dynamic UI element."""
+        self.setWindowTitle(tr("app_window_title"))
+        self.title_lbl.setText(tr("app_brand_title"))
+        self.sub_lbl.setText(tr("app_brand_subtitle"))
+
+        self.lang_combo.setToolTip(tr("lang_tooltip"))
+        self.reconnect_btn.setText(tr("btn_reconnect"))
+        self.reconnect_btn.setToolTip(tr("btn_reconnect_tooltip"))
+        self.reload_btn.setText(tr("btn_reload"))
+        self.reload_btn.setToolTip(tr("btn_reload_tooltip"))
+        self.backup_btn.setText(tr("btn_backups"))
+        self.backup_btn.setToolTip(tr("btn_backups_tooltip"))
+
+        self.sb_header.setText(tr("sidebar_header"))
+        self.sb_tip.setText(tr("sidebar_tip"))
+
+        self.enabled_cb.setText(tr("chk_auto_switch"))
+        self.enabled_cb.setToolTip(tr("chk_auto_switch_tooltip"))
+        self.add_exe_btn.setText(tr("btn_add_exe"))
+        self.scan_folder_btn.setText(tr("btn_scan_folder"))
+        self.search_input.setPlaceholderText(tr("search_apps_placeholder"))
+        self.drop_zone.retranslate_ui()
+
+        self.move_btn.setText(tr("btn_move_to_profile"))
+        self.open_dir_btn.setText(tr("btn_open_folder"))
+        self.remove_btn.setText(tr("btn_remove_selected"))
+
+        if self._current_profile_index < 0:
+            self.profile_title_lbl.setText(tr("select_profile_placeholder"))
+            self.apps_count_lbl.setText(tr("apps_count_zero"))
+
+        self._update_sync_badge()
+        if self.store.profiles:
+            self._refresh_ui_from_store()
+
+    def _on_language_changed(self, index: int) -> None:
+        lang_code = self.lang_combo.itemData(index)
+        if not lang_code:
+            return
+        set_language(str(lang_code), persist=self._persist_language)
+        self.retranslate_ui()
+        self.statusBar().showMessage(tr("status_ready"), 3000)
 
     def _setup_shortcuts(self) -> None:
         del_shortcut = QShortcut(QKeySequence(Qt.Key.Key_Delete), self.apps_list)
@@ -518,50 +686,43 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(state.last_message)
         except PredatorStorageError as exc:
             self._update_sync_badge()
-            QMessageBox.critical(self, "Erro ao carregar PredatorSense", str(exc))
+            QMessageBox.critical(self, tr("dlg_error_load_title"), str(exc))
 
     def _on_reconnect(self) -> None:
-        self.statusBar().showMessage("Tentando conectar ao PredatorSense...")
+        self.statusBar().showMessage(tr("status_reconnecting"))
         connected = self.store.connect_live(timeout=2.5)
         try:
             self.store.load(try_live=False)
         except PredatorStorageError as exc:
-            QMessageBox.warning(self, "Aviso", str(exc))
+            QMessageBox.warning(self, tr("dlg_warning_title"), str(exc))
             return
         self._update_sync_badge()
         self._refresh_ui_from_store()
         if connected:
             self.statusBar().showMessage(self.store.sync_state.last_message, 6000)
         else:
-            self.statusBar().showMessage(
-                "PredatorSense não está rodando em segundo plano — usando modo offline (JSON).",
-                6000,
-            )
+            self.statusBar().showMessage(tr("status_offline_notice"), 6000)
 
     def _on_reload(self) -> None:
         try:
             state = self.store.load(try_live=not self.store.mqtt.is_connected)
             self._update_sync_badge()
             self._refresh_ui_from_store()
-            self.statusBar().showMessage(f"Recarregado — {state.last_message}", 5000)
+            self.statusBar().showMessage(tr("status_reloaded", msg=state.last_message), 5000)
         except PredatorStorageError as exc:
-            QMessageBox.critical(self, "Erro ao recarregar", str(exc))
+            QMessageBox.critical(self, tr("dlg_error_reload_title"), str(exc))
 
     def _update_sync_badge(self) -> None:
         state = self.store.sync_state
         if state.live_connected:
-            self.status_badge.setText(f"● PredatorSense Ao Vivo (:{state.mqtt_port})")
+            self.status_badge.setText(tr("status_badge_live", port=state.mqtt_port))
             self.status_badge.setObjectName("StatusBadgeLive")
-            self.status_badge.setToolTip(
-                "Alterações são aplicadas imediatamente na memória do PredatorSense e gravadas no config.json."
-            )
+            self.status_badge.setToolTip(tr("status_badge_live_tooltip"))
             self.reconnect_btn.setVisible(False)
         else:
-            self.status_badge.setText("● Modo Offline (JSON)")
+            self.status_badge.setText(tr("status_badge_offline"))
             self.status_badge.setObjectName("StatusBadgeOffline")
-            self.status_badge.setToolTip(
-                "PredatorSense não detectado. Alterações serão gravadas direto no config.json."
-            )
+            self.status_badge.setToolTip(tr("status_badge_offline_tooltip"))
             self.reconnect_btn.setVisible(True)
 
         self.status_badge.style().unpolish(self.status_badge)
@@ -583,7 +744,7 @@ class MainWindow(QMainWindow):
             self.profile_list.addItem(item)
 
             card = ProfileCardWidget(
-                name=str(prof.get("name", f"Perfil {idx + 1}")),
+                name=str(prof.get("name", tr("profile_fallback_name", num=idx + 1))),
                 app_count=len(prof.get("appNames", [])),
                 enabled=bool(prof.get("enabled", True)),
                 is_active=(idx == active_idx),
@@ -595,7 +756,7 @@ class MainWindow(QMainWindow):
 
         if not profiles:
             self._current_profile_index = -1
-            self.profile_title_lbl.setText("Nenhum perfil encontrado")
+            self.profile_title_lbl.setText(tr("no_profiles_found"))
             self.profile_meta_lbl.setText("")
             self.apps_list.clear()
             return
@@ -618,7 +779,7 @@ class MainWindow(QMainWindow):
 
         self._current_profile_index = row
         prof = profiles[row]
-        name = str(prof.get("name", f"Perfil {row + 1}"))
+        name = str(prof.get("name", tr("profile_fallback_name", num=row + 1)))
         self.profile_title_lbl.setText(name)
         self.profile_meta_lbl.setText(profile_summary(prof))
 
@@ -631,7 +792,7 @@ class MainWindow(QMainWindow):
     def _refresh_apps_list(self) -> None:
         self.apps_list.clear()
         if self._current_profile_index < 0 or self._current_profile_index >= len(self.store.profiles):
-            self.apps_count_lbl.setText("0 aplicativos")
+            self.apps_count_lbl.setText(tr("apps_count_zero"))
             self._update_selection_buttons()
             return
 
@@ -651,16 +812,16 @@ class MainWindow(QMainWindow):
                 blocking = [c for c in conflicts if c.blocks_current]
                 if blocking:
                     warnings.append(
-                        f"⚠ Bloqueado pelo perfil '{blocking[0].other_profile_name}' (vem antes na lista)"
+                        tr("conflict_blocked", profile=blocking[0].other_profile_name)
                     )
                 else:
                     warnings.append(
-                        f"ℹ Também está em '{conflicts[0].other_profile_name}'"
+                        tr("conflict_shared", profile=conflicts[0].other_profile_name)
                     )
 
             exists = p.exists()
             if not exists:
-                warnings.append("⚠ Arquivo não encontrado no disco")
+                warnings.append(tr("file_missing"))
 
             line1 = p.name
             line2 = exe_path
@@ -679,10 +840,14 @@ class MainWindow(QMainWindow):
 
         total = len(app_names)
         if query:
-            self.apps_count_lbl.setText(f"Mostrando {shown} de {total} aplicativo(s)")
+            self.apps_count_lbl.setText(
+                tr("apps_count_filtered", shown=shown, total=total)
+            )
         else:
-            extra = "  (acima do limite de 12 da UI oficial — funciona normalmente!)" if total > 12 else ""
-            self.apps_count_lbl.setText(f"{total} aplicativo(s) neste perfil{extra}")
+            extra = tr("apps_count_over_limit") if total > 12 else ""
+            self.apps_count_lbl.setText(
+                tr("apps_count_total", total=total) + extra
+            )
 
         self._update_selection_buttons()
 
@@ -706,16 +871,16 @@ class MainWindow(QMainWindow):
             self._refresh_ui_from_store()
             self.statusBar().showMessage(state.last_message, 5000)
         except PredatorStorageError as exc:
-            QMessageBox.critical(self, "Erro ao salvar", str(exc))
+            QMessageBox.critical(self, tr("dlg_error_save_title"), str(exc))
 
     def _on_browse_files(self) -> None:
         if self._current_profile_index < 0:
             return
         files, _ = QFileDialog.getOpenFileNames(
             self,
-            "Selecionar executáveis ou atalhos",
+            tr("dlg_select_files_title"),
             "",
-            "Executáveis e Atalhos (*.exe *.lnk *.url);;Todos os arquivos (*.*)",
+            tr("dlg_select_files_filter"),
         )
         if files:
             self._handle_paths_for_profile(self._current_profile_index, files)
@@ -725,7 +890,7 @@ class MainWindow(QMainWindow):
             return
         folder = QFileDialog.getExistingDirectory(
             self,
-            "Selecionar pasta do jogo para buscar o executável (.exe)",
+            tr("dlg_select_folder_title"),
             "",
         )
         if folder:
@@ -739,20 +904,26 @@ class MainWindow(QMainWindow):
         if profile_index < 0 or profile_index >= len(self.store.profiles):
             return
 
-        prof_name = str(self.store.profiles[profile_index].get("name", f"Perfil {profile_index + 1}"))
+        prof_name = str(
+            self.store.profiles[profile_index].get(
+                "name", tr("profile_fallback_name", num=profile_index + 1)
+            )
+        )
         res = resolve_dropped_paths(raw_paths)
 
         collected_exes: list[str] = [str(p) for p in res.direct_exes]
 
         # Open smart scanner dialog for each dropped folder / Steam .url shortcut
         for folder, game_hint in res.folders_to_scan:
-            dlg = FolderScanDialog(folder, profile_name=prof_name, game_hint=game_hint, parent=self)
+            dlg = FolderScanDialog(
+                folder, profile_name=prof_name, game_hint=game_hint, parent=self
+            )
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 for selected_exe in dlg.selected_executables():
                     collected_exes.append(str(selected_exe))
 
         if res.warnings and not collected_exes:
-            QMessageBox.information(self, "Aviso", "\n".join(res.warnings))
+            QMessageBox.information(self, tr("dlg_warning_title"), "\n".join(res.warnings))
             return
 
         if not collected_exes:
@@ -766,26 +937,27 @@ class MainWindow(QMainWindow):
 
         if all_conflicts:
             lines = [
-                f"• {c.exe_name} já está no perfil '{c.other_profile_name}'"
+                tr("dlg_conflict_item", exe=c.exe_name, profile=c.other_profile_name)
                 for c in all_conflicts[:8]
             ]
             if len(all_conflicts) > 8:
-                lines.append(f"... e mais {len(all_conflicts) - 8} conflito(s).")
+                lines.append(tr("dlg_conflict_more", count=len(all_conflicts) - 8))
 
             box = QMessageBox(self)
-            box.setWindowTitle("Executável já está em outro perfil")
+            box.setWindowTitle(tr("dlg_conflict_title"))
             box.setIcon(QMessageBox.Icon.Question)
             box.setText(
-                "Alguns executáveis já estão cadastrados em outro perfil do PredatorSense:\n\n"
-                + "\n".join(lines)
-                + "\n\nO PredatorSense ativa sempre o PRIMEIRO perfil da lista que der match. "
-                "Deseja mover desses perfis para '"
-                + prof_name
-                + "'?"
+                tr("dlg_conflict_body", items="\n".join(lines), target=prof_name)
             )
-            btn_move = box.addButton("Mover para este perfil (Recomendado)", QMessageBox.ButtonRole.AcceptRole)
-            btn_keep = box.addButton("Manter nos dois", QMessageBox.ButtonRole.ActionRole)
-            btn_cancel = box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+            btn_move = box.addButton(
+                tr("dlg_conflict_btn_move"), QMessageBox.ButtonRole.AcceptRole
+            )
+            btn_keep = box.addButton(
+                tr("dlg_conflict_btn_keep"), QMessageBox.ButtonRole.ActionRole
+            )
+            btn_cancel = box.addButton(
+                tr("dlg_conflict_btn_cancel"), QMessageBox.ButtonRole.RejectRole
+            )
             box.setDefaultButton(btn_move)
             box.exec()
 
@@ -801,7 +973,7 @@ class MainWindow(QMainWindow):
                 remove_from_other_profiles=remove_from_others,
             )
         except PredatorStorageError as exc:
-            QMessageBox.critical(self, "Erro ao salvar", str(exc))
+            QMessageBox.critical(self, tr("dlg_error_save_title"), str(exc))
             return
 
         self._update_sync_badge()
@@ -810,12 +982,14 @@ class MainWindow(QMainWindow):
 
         msg_parts: list[str] = []
         if added:
-            msg_parts.append(f"{len(added)} adicionado(s) em '{prof_name}'")
+            msg_parts.append(
+                tr("status_added_part", count=len(added), profile=prof_name)
+            )
         if skipped:
-            msg_parts.append(f"{len(skipped)} já existia(m)")
+            msg_parts.append(tr("status_skipped_part", count=len(skipped)))
         if res.warnings:
-            msg_parts.append(f"{len(res.warnings)} ignorado(s)")
-        summary = ", ".join(msg_parts) if msg_parts else "Nenhuma alteração"
+            msg_parts.append(tr("status_warnings_part", count=len(res.warnings)))
+        summary = ", ".join(msg_parts) if msg_parts else tr("status_no_changes")
         self.statusBar().showMessage(
             f"{summary}  —  {self.store.sync_state.last_message}", 7000
         )
@@ -838,11 +1012,15 @@ class MainWindow(QMainWindow):
             self._update_sync_badge()
             self._refresh_ui_from_store()
             self.statusBar().showMessage(
-                f"{removed} aplicativo(s) removido(s)  —  {self.store.sync_state.last_message}",
+                tr(
+                    "status_removed",
+                    count=removed,
+                    msg=self.store.sync_state.last_message,
+                ),
                 6000,
             )
         except PredatorStorageError as exc:
-            QMessageBox.critical(self, "Erro ao remover", str(exc))
+            QMessageBox.critical(self, tr("dlg_error_remove_title"), str(exc))
 
     def _move_selected_to(self, target_index: int) -> None:
         if self._current_profile_index < 0:
@@ -850,26 +1028,37 @@ class MainWindow(QMainWindow):
         paths = self._selected_exe_paths()
         if not paths:
             return
-        target_name = str(self.store.profiles[target_index].get("name", f"Perfil {target_index + 1}"))
+        target_name = str(
+            self.store.profiles[target_index].get(
+                "name", tr("profile_fallback_name", num=target_index + 1)
+            )
+        )
         try:
             moved = self.store.move_apps(self._current_profile_index, target_index, paths)
             self._update_sync_badge()
             self._refresh_ui_from_store()
             self.statusBar().showMessage(
-                f"{moved} aplicativo(s) movido(s) para '{target_name}'  —  {self.store.sync_state.last_message}",
+                tr(
+                    "status_moved",
+                    count=moved,
+                    profile=target_name,
+                    msg=self.store.sync_state.last_message,
+                ),
                 6000,
             )
         except PredatorStorageError as exc:
-            QMessageBox.critical(self, "Erro ao mover", str(exc))
+            QMessageBox.critical(self, tr("dlg_error_move_title"), str(exc))
 
     def _build_move_menu(self) -> QMenu:
         menu = QMenu(self)
         for idx, prof in enumerate(self.store.profiles):
             if idx == self._current_profile_index:
                 continue
-            name = str(prof.get("name", f"Perfil {idx + 1}"))
+            name = str(prof.get("name", tr("profile_fallback_name", num=idx + 1)))
             action = QAction(name, menu)
-            action.triggered.connect(lambda _checked=False, target=idx: self._move_selected_to(target))
+            action.triggered.connect(
+                lambda _checked=False, target=idx: self._move_selected_to(target)
+            )
             menu.addAction(action)
         return menu
 
@@ -887,7 +1076,11 @@ class MainWindow(QMainWindow):
         elif p.parent.exists():
             os.startfile(str(p.parent))
         else:
-            QMessageBox.information(self, "Pasta não encontrada", f"O caminho não existe:\n{p}")
+            QMessageBox.information(
+                self,
+                tr("dlg_folder_not_found_title"),
+                tr("dlg_folder_not_found_body", path=p),
+            )
 
     def _on_apps_context_menu(self, pos) -> None:
         item = self.apps_list.itemAt(pos)
@@ -899,38 +1092,31 @@ class MainWindow(QMainWindow):
 
         menu = QMenu(self)
         if len(self.store.profiles) > 1:
-            move_sub = menu.addMenu("Mover para perfil")
+            move_sub = menu.addMenu(tr("ctx_move_to_profile"))
             for idx, prof in enumerate(self.store.profiles):
                 if idx == self._current_profile_index:
                     continue
-                name = str(prof.get("name", f"Perfil {idx + 1}"))
+                name = str(prof.get("name", tr("profile_fallback_name", num=idx + 1)))
                 act = QAction(name, move_sub)
-                act.triggered.connect(lambda _c=False, target=idx: self._move_selected_to(target))
+                act.triggered.connect(
+                    lambda _c=False, target=idx: self._move_selected_to(target)
+                )
                 move_sub.addAction(act)
 
         if len(self.apps_list.selectedItems()) == 1:
-            open_act = QAction("Abrir pasta no Explorer", menu)
+            open_act = QAction(tr("ctx_open_folder"), menu)
             open_act.triggered.connect(self._on_open_selected_folder)
             menu.addAction(open_act)
 
         menu.addSeparator()
-        rem_act = QAction("Remover deste perfil", menu)
+        rem_act = QAction(tr("ctx_remove_app"), menu)
         rem_act.triggered.connect(self._on_remove_selected)
         menu.addAction(rem_act)
 
         menu.exec(self.apps_list.viewport().mapToGlobal(pos))
 
     def _on_open_backups(self) -> None:
-        backups = self.store.list_backups()
-        if not backups:
-            QMessageBox.information(
-                self,
-                "Nenhum backup ainda",
-                "Ainda não há backups salvos. Um backup automático é criado antes da primeira alteração.",
-            )
-            return
-
-        dlg = BackupRestoreDialog(backups, parent=self)
+        dlg = BackupRestoreDialog(self.store, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_backup is not None:
             try:
                 state = self.store.restore_backup(dlg.selected_backup)
@@ -938,7 +1124,11 @@ class MainWindow(QMainWindow):
                 self._refresh_ui_from_store()
                 self.statusBar().showMessage(state.last_message, 7000)
             except PredatorStorageError as exc:
-                QMessageBox.critical(self, "Erro ao restaurar backup", str(exc))
+                QMessageBox.critical(self, tr("dlg_error_restore_title"), str(exc))
+        elif dlg.created_backup_label:
+            self.statusBar().showMessage(
+                tr("dlg_backup_created", label=dlg.created_backup_label), 6000
+            )
 
     def closeEvent(self, event) -> None:
         self.store.disconnect()
