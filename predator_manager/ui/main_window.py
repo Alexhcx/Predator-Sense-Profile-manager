@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,9 @@ from PySide6.QtGui import (
     QDragLeaveEvent,
     QDragMoveEvent,
     QDropEvent,
+    QIcon,
     QKeySequence,
+    QPixmap,
     QShortcut,
 )
 from PySide6.QtWidgets import (
@@ -45,6 +48,16 @@ from ..models import profile_summary
 from ..scanner import resolve_dropped_paths
 from ..storage import PredatorSenseStore, PredatorStorageError
 from .folder_scan_dialog import FolderScanDialog
+
+
+def get_asset_path(filename: str) -> Path:
+    """Resolve an asset file path both in source tree and inside PyInstaller bundle."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidate = Path(meipass) / "predator_manager" / "assets" / filename
+        if candidate.exists():
+            return candidate
+    return Path(__file__).resolve().parent.parent / "assets" / filename
 
 
 def _extract_local_paths(mime_data) -> list[str]:
@@ -394,6 +407,10 @@ class MainWindow(QMainWindow):
         self.resize(1040, 680)
         self.setMinimumSize(820, 540)
 
+        icon_path = get_asset_path("app_icon.ico")
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
+
         self._icon_provider = QFileIconProvider()
         self._current_profile_index: int = -1
         self._persist_language = persist_language
@@ -424,6 +441,19 @@ class MainWindow(QMainWindow):
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(18, 12, 18, 12)
         header_layout.setSpacing(10)
+
+        brand_icon_path = get_asset_path("app_icon.png")
+        if brand_icon_path.exists():
+            icon_lbl = QLabel()
+            pix = QPixmap(str(brand_icon_path)).scaled(
+                36,
+                36,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            icon_lbl.setPixmap(pix)
+            icon_lbl.setFixedSize(36, 36)
+            header_layout.addWidget(icon_lbl)
 
         brand_col = QVBoxLayout()
         brand_col.setSpacing(1)

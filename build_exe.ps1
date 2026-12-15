@@ -13,12 +13,17 @@ if ($LASTEXITCODE -ne 0) {
     & $venvPython -m pip install pyinstaller
 }
 
+$iconPath = Join-Path $PSScriptRoot "predator_manager\assets\app_icon.ico"
+$assetsDir = Join-Path $PSScriptRoot "predator_manager\assets"
+
 Write-Host "Compilando PredatorProfileManager.exe..." -ForegroundColor Cyan
 & $venvPython -m PyInstaller `
     --noconfirm `
     --onefile `
     --windowed `
     --name "PredatorProfileManager" `
+    --icon $iconPath `
+    --add-data "$assetsDir;predator_manager\assets" `
     --exclude-module PySide6.QtWebEngine `
     --exclude-module PySide6.QtWebEngineCore `
     --exclude-module PySide6.QtWebEngineWidgets `
