@@ -143,7 +143,6 @@ QListWidget#AppsList::item {
     background-color: #141c29;
     border: 1px solid #1d293b;
     border-radius: 7px;
-    margin: 3px 0px;
     padding: 8px 10px;
 }
 

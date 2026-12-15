@@ -171,6 +171,7 @@ class AppsDropListWidget(QListWidget):
         self.setAcceptDrops(True)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setIconSize(QSize(26, 26))
+        self.setSpacing(6)
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if _extract_local_paths(event.mimeData()):
@@ -283,9 +284,11 @@ class BackupRestoreDialog(QDialog):
 
         self.list_widget = QListWidget()
         self.list_widget.setObjectName("AppsList")
+        self.list_widget.setSpacing(6)
         for b in backups:
             item = QListWidgetItem(b.name.replace("_", " "))
             item.setData(Qt.ItemDataRole.UserRole, str(b))
+            item.setSizeHint(QSize(0, 42))
             self.list_widget.addItem(item)
         if backups:
             self.list_widget.setCurrentRow(0)
