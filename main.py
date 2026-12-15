@@ -7,6 +7,7 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
+from predator_manager.i18n import load_language_preference
 from predator_manager.ui.main_window import MainWindow
 from predator_manager.ui.theme import DARK_STYLESHEET
 
@@ -23,6 +24,8 @@ def _set_windows_app_id() -> None:
 
 def main() -> int:
     _set_windows_app_id()
+    load_language_preference()
+
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setApplicationName("PredatorSense Profile Manager")

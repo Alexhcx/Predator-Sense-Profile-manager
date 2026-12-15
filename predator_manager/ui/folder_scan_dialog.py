@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ..i18n import tr
 from ..scanner import ExecutableCandidate, scan_folder_for_executables
 
 
@@ -37,7 +38,7 @@ class FolderScanDialog(QDialog):
         self.game_hint = game_hint
         self._icon_provider = QFileIconProvider()
 
-        self.setWindowTitle(f"Selecionar executável — {game_hint or self.folder.name}")
+        self.setWindowTitle(tr("scan_dlg_title", name=game_hint or self.folder.name))
         self.resize(700, 480)
 
         self._candidates: list[ExecutableCandidate] = scan_folder_for_executables(
@@ -56,12 +57,12 @@ class FolderScanDialog(QDialog):
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
 
-        title = QLabel(f"Executáveis encontrados em: {self.folder.name}")
+        title = QLabel(tr("scan_dlg_heading", name=self.folder.name))
         title.setObjectName("AppTitle")
         layout.addWidget(title)
 
         sub = QLabel(
-            f"Pasta: {self.folder}  •  Destino: perfil \"{self.profile_name}\""
+            tr("scan_dlg_sub", folder=self.folder, profile=self.profile_name)
         )
         sub.setObjectName("ProfileMeta")
         sub.setWordWrap(True)
@@ -70,12 +71,12 @@ class FolderScanDialog(QDialog):
         # Filter row
         filter_row = QHBoxLayout()
         self.filter_input = QLineEdit()
-        self.filter_input.setPlaceholderText("Filtrar executáveis por nome ou subpasta...")
+        self.filter_input.setPlaceholderText(tr("scan_dlg_filter_placeholder"))
         self.filter_input.textChanged.connect(self._populate_list)
         filter_row.addWidget(self.filter_input, 1)
 
         has_non_noise = any(not c.is_noise for c in self._candidates)
-        self.show_noise_cb = QCheckBox("Mostrar auxiliares / instaladores / crash")
+        self.show_noise_cb = QCheckBox(tr("scan_dlg_show_noise"))
         self.show_noise_cb.setChecked(not has_non_noise)
         self.show_noise_cb.toggled.connect(self._populate_list)
         filter_row.addWidget(self.show_noise_cb)
@@ -87,9 +88,7 @@ class FolderScanDialog(QDialog):
         self.list_widget.itemChanged.connect(self._on_item_changed)
         layout.addWidget(self.list_widget, 1)
 
-        self.empty_label = QLabel(
-            "Nenhum arquivo .exe encontrado nessa pasta."
-        )
+        self.empty_label = QLabel(tr("scan_dlg_empty"))
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty_label.setObjectName("DropZoneHint")
         self.empty_label.setVisible(len(self._candidates) == 0)
@@ -102,11 +101,11 @@ class FolderScanDialog(QDialog):
         footer.addWidget(self.count_label)
         footer.addStretch(1)
 
-        cancel_btn = QPushButton("Cancelar")
+        cancel_btn = QPushButton(tr("btn_cancel"))
         cancel_btn.clicked.connect(self.reject)
         footer.addWidget(cancel_btn)
 
-        self.add_btn = QPushButton("Adicionar Selecionados")
+        self.add_btn = QPushButton(tr("scan_dlg_btn_add"))
         self.add_btn.setObjectName("PrimaryButton")
         self.add_btn.setDefault(True)
         self.add_btn.clicked.connect(self._accept_selected)
@@ -165,7 +164,7 @@ class FolderScanDialog(QDialog):
 
     def _update_count_label(self) -> None:
         n = len(self._checked_set)
-        self.count_label.setText(f"{n} executável(is) selecionado(s)")
+        self.count_label.setText(tr("scan_dlg_count", count=n))
         self.add_btn.setEnabled(n > 0)
 
     def _accept_selected(self) -> None:

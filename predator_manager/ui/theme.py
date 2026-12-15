@@ -228,6 +228,41 @@ QLineEdit:focus {
     border: 1px solid #00d4ff;
 }
 
+/* ComboBox (language selector) */
+QComboBox {
+    background-color: #1a2434;
+    color: #e6edf3;
+    border: 1px solid #2a3b52;
+    border-radius: 7px;
+    padding: 6px 26px 6px 10px;
+    font-weight: 600;
+    min-width: 128px;
+}
+
+QComboBox:hover {
+    background-color: #223047;
+    border-color: #3d5678;
+}
+
+QComboBox:focus {
+    border-color: #00d4ff;
+}
+
+QComboBox::drop-down {
+    border: none;
+    width: 22px;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #151e2c;
+    color: #e6edf3;
+    border: 1px solid #2a3c54;
+    selection-background-color: #1c3a52;
+    selection-color: #ffffff;
+    outline: none;
+    padding: 4px;
+}
+
 /* Checkboxes */
 QCheckBox {
     spacing: 8px;

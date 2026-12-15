@@ -11,6 +11,8 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 
+from .i18n import tr
+
 
 # Directories to skip when scanning a game folder for executables
 SKIP_DIR_NAMES = {
@@ -355,22 +357,22 @@ def score_executable(exe_path: Path, root_dir: Path, game_hint: str | None = Non
         size_bytes = 0
 
     score = 0
-    tag = "Executável"
+    tag = tr("tag_executable")
     is_noise = False
 
     # 1. Unreal Engine shipping binary (very strong signal!)
     if UNREAL_SHIPPING_RE.search(name):
         score += 75
-        tag = "Unreal Engine (Jogo Principal)"
+        tag = tr("tag_unreal")
 
     # 2. Noise / helper / redistributable / crash handler check
     if _NOISE_RE.search(name):
         score -= 80
-        tag = "Auxiliar / Instalador / Crash"
+        tag = tr("tag_noise")
         is_noise = True
     elif LAUNCHER_RE.search(name) and not UNREAL_SHIPPING_RE.search(name):
         score -= 18
-        tag = "Launcher / Config"
+        tag = tr("tag_launcher")
 
     # 3. Folder / game name match bonus
     hint_text = game_hint or root_dir.name
@@ -457,8 +459,8 @@ def scan_folder_for_executables(
         top = candidates[0]
         if not top.is_noise and top.score > -10:
             top.recommended = True
-            if top.tag == "Executável":
-                top.tag = "Recomendado"
+            if top.tag == tr("tag_executable"):
+                top.tag = tr("tag_recommended")
     return candidates
 
 
@@ -471,7 +473,7 @@ def resolve_dropped_paths(paths: list[str | Path]) -> DropResolution:
     for raw in paths:
         p = Path(raw)
         if not p.exists():
-            warnings.append(f"Caminho não encontrado: {p}")
+            warnings.append(tr("warn_path_not_found", path=p))
             continue
 
         if p.is_dir():
@@ -484,27 +486,23 @@ def resolve_dropped_paths(paths: list[str | Path]) -> DropResolution:
         elif suffix == ".lnk":
             target = resolve_lnk_shortcut(p)
             if target is None:
-                warnings.append(f"Não foi possível resolver o atalho: {p.name}")
+                warnings.append(tr("warn_lnk_unresolved", name=p.name))
             elif target.is_dir():
                 folders_to_scan.append((target, p.stem))
             elif target.suffix.lower() == ".exe":
                 direct_exes.append(target)
             else:
                 warnings.append(
-                    f"Atalho '{p.name}' aponta para '{target.name}' (não é um .exe)."
+                    tr("warn_lnk_not_exe", name=p.name, target=target.name)
                 )
         elif suffix == ".url":
             game_dir, game_name = resolve_steam_url_shortcut(p)
             if game_dir is not None:
                 folders_to_scan.append((game_dir, game_name))
             else:
-                warnings.append(
-                    f"Não foi possível localizar a pasta do jogo para o atalho '{p.name}'."
-                )
+                warnings.append(tr("warn_steam_unresolved", name=p.name))
         else:
-            warnings.append(
-                f"Ignorado '{p.name}': arraste arquivos .exe, atalhos .lnk/.url ou pastas."
-            )
+            warnings.append(tr("warn_unsupported_file", name=p.name))
 
     return DropResolution(
         direct_exes=direct_exes,

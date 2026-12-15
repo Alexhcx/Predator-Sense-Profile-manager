@@ -2,26 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-
-OP_MODE_LABELS: dict[int, str] = {
-    0: "Silencioso",
-    1: "Equilibrado",
-    2: "Desempenho",
-    3: "Desempenho+",
-    4: "Turbo",
-    5: "Eco",
-    6: "Eco (Bateria)",
-}
-
-FAN_MODE_LABELS: dict[int, str] = {
-    0: "Auto",
-    1: "Personalizado",
-    2: "Máximo",
-}
+from .i18n import tr
 
 
 @dataclass
@@ -97,7 +82,9 @@ def find_profile_conflicts(
                     ConflictInfo(
                         exe_name=exe_name,
                         other_profile_index=idx,
-                        other_profile_name=str(prof.get("name", f"Perfil {idx + 1}")),
+                        other_profile_name=str(
+                            prof.get("name", tr("profile_fallback_name", num=idx + 1))
+                        ),
                         other_app_path=existing,
                         blocks_current=idx < target_profile_index and bool(prof.get("enabled", True)),
                     )
@@ -107,8 +94,20 @@ def find_profile_conflicts(
 
 
 def profile_summary(profile: dict[str, Any]) -> str:
-    """Return a concise human-readable summary of a profile's hardware settings."""
-    op_mode = OP_MODE_LABELS.get(profile.get("opMode", -1), f"Modo {profile.get('opMode')}")
+    """Return a concise localized summary of a profile's hardware settings."""
+    op_val = profile.get("opMode", -1)
+    op_key = f"op_mode_{op_val}"
+    op_mode = (
+        tr(op_key)
+        if op_val in (0, 1, 2, 3, 4, 5, 6)
+        else tr("op_mode_unknown", mode=op_val)
+    )
     fan_ctrl = profile.get("fanControl") or {}
-    fan_mode = FAN_MODE_LABELS.get(fan_ctrl.get("mode", -1), "Fan")
-    return f"{op_mode} • Fan: {fan_mode}"
+    fan_val = fan_ctrl.get("mode", -1)
+    fan_key = f"fan_mode_{fan_val}"
+    fan_mode = (
+        tr(fan_key)
+        if fan_val in (0, 1, 2)
+        else tr("fan_mode_unknown")
+    )
+    return tr("profile_summary_fmt", op_mode=op_mode, fan_mode=fan_mode)

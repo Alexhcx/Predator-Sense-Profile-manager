@@ -7,7 +7,16 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from predator_manager.models import find_profile_conflicts
+from predator_manager.i18n import (
+    LANG_EN,
+    LANG_PT_BR,
+    TRANSLATIONS,
+    get_language,
+    load_language_preference,
+    set_language,
+    tr,
+)
+from predator_manager.models import find_profile_conflicts, profile_summary
 from predator_manager.scanner import (
     resolve_dropped_paths,
     scan_folder_for_executables,
@@ -181,6 +190,34 @@ class TestScanner(unittest.TestCase):
         self.assertEqual(len(res.folders_to_scan), 1)
         self.assertEqual(res.folders_to_scan[0][0], self.game_dir)
         self.assertEqual(len(res.warnings), 1)
+
+
+class TestI18n(unittest.TestCase):
+    def tearDown(self) -> None:
+        set_language(LANG_PT_BR, persist=False)
+
+    def test_translation_key_parity(self) -> None:
+        pt_keys = set(TRANSLATIONS[LANG_PT_BR].keys())
+        en_keys = set(TRANSLATIONS[LANG_EN].keys())
+        self.assertEqual(pt_keys, en_keys)
+
+    def test_language_persistence_and_switching(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            settings_file = Path(tmp) / "settings.json"
+            set_language(LANG_EN, persist=True, settings_path=settings_file)
+            self.assertEqual(get_language(), LANG_EN)
+            self.assertEqual(tr("btn_reload"), "Reload")
+            self.assertEqual(
+                profile_summary({"opMode": 4, "fanControl": {"mode": 1}}),
+                "Turbo • Fan: Custom",
+            )
+
+            # Reset in memory and reload from disk
+            set_language(LANG_PT_BR, persist=False)
+            self.assertEqual(tr("btn_reload"), "Recarregar")
+            loaded = load_language_preference(settings_path=settings_file)
+            self.assertEqual(loaded, LANG_EN)
+            self.assertEqual(get_language(), LANG_EN)
 
 
 if __name__ == "__main__":
