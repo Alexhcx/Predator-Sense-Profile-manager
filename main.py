@@ -1,0 +1,37 @@
+"""Entry point for PredatorSense Profile Manager."""
+
+from __future__ import annotations
+
+import ctypes
+import sys
+
+from PySide6.QtWidgets import QApplication
+
+from predator_manager.ui.main_window import MainWindow
+from predator_manager.ui.theme import DARK_STYLESHEET
+
+
+def _set_windows_app_id() -> None:
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "AcerMod.PredatorProfileManager.1"
+            )
+        except Exception:
+            pass
+
+
+def main() -> int:
+    _set_windows_app_id()
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    app.setApplicationName("PredatorSense Profile Manager")
+    app.setStyleSheet(DARK_STYLESHEET)
+
+    window = MainWindow()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
