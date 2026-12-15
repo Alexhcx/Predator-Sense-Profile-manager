@@ -114,6 +114,16 @@ class TestPredatorStorage(unittest.TestCase):
         store.restore_backup(backups[-1])
         self.assertEqual(len(store.profiles[2]["appNames"]), 1)
 
+    def test_manual_backup_creation(self) -> None:
+        store = PredatorSenseStore(profile_pool_dir=self.pool, backup_root=self.backups)
+        store.load(try_live=False)
+        manual_dir = store.create_backup(manual=True)
+        self.assertIsNotNone(manual_dir)
+        assert manual_dir is not None
+        self.assertTrue(manual_dir.name.endswith("_manual"))
+        self.assertTrue((manual_dir / "config.json").exists())
+        self.assertIn(manual_dir, store.list_backups())
+
     def test_conflict_detection_and_cross_profile_move(self) -> None:
         store = PredatorSenseStore(profile_pool_dir=self.pool, backup_root=self.backups)
         store.load(try_live=False)

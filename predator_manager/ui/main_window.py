@@ -264,17 +264,35 @@ class ProfileCardWidget(QWidget):
         layout.addLayout(bottom)
 
 
-class BackupRestoreDialog(QDialog):
-    """Dialog to browse and restore automatic backups of PredatorSense config."""
+def _format_backup_label(backup_dir: Path) -> str:
+    """Format a backup folder name (YYYY-MM-DD_HH-MM-SS_mmm[_manual]) for display."""
+    raw = backup_dir.name
+    is_manual = raw.endswith("_manual")
+    base = raw[: -len("_manual")] if is_manual else raw
+    parts = base.split("_")
+    if len(parts) >= 2:
+        date_part = parts[0]
+        time_part = parts[1].replace("-", ":")
+        display_ts = f"{date_part}  {time_part}"
+    else:
+        display_ts = base.replace("_", " ")
+    tag = tr("dlg_backup_tag_manual") if is_manual else tr("dlg_backup_tag_auto")
+    return f"{display_ts}   •   {tag}"
 
-    def __init__(self, backups: list[Path], parent=None) -> None:
+
+class BackupRestoreDialog(QDialog):
+    """Dialog to create manual backups and browse/restore snapshots."""
+
+    def __init__(self, store: PredatorSenseStore, parent=None) -> None:
         super().__init__(parent)
+        self.store = store
         self.setWindowTitle(tr("dlg_backup_title"))
-        self.resize(460, 340)
+        self.resize(560, 400)
         self.selected_backup: Path | None = None
+        self.created_backup_label: str | None = None
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
 
         lbl = QLabel(tr("dlg_backup_desc"))
@@ -285,27 +303,75 @@ class BackupRestoreDialog(QDialog):
         self.list_widget = QListWidget()
         self.list_widget.setObjectName("AppsList")
         self.list_widget.setSpacing(6)
-        for b in backups:
-            item = QListWidgetItem(b.name.replace("_", " "))
-            item.setData(Qt.ItemDataRole.UserRole, str(b))
-            item.setSizeHint(QSize(0, 42))
-            self.list_widget.addItem(item)
-        if backups:
-            self.list_widget.setCurrentRow(0)
+        self.list_widget.itemSelectionChanged.connect(self._update_buttons)
         layout.addWidget(self.list_widget, 1)
 
-        btns = QHBoxLayout()
-        btns.addStretch(1)
-        cancel_btn = QPushButton(tr("btn_cancel"))
-        cancel_btn.clicked.connect(self.reject)
-        btns.addWidget(cancel_btn)
+        self.empty_label = QLabel(tr("dlg_backup_empty"))
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setObjectName("DropZoneHint")
+        self.empty_label.setWordWrap(True)
+        layout.addWidget(self.empty_label)
 
-        restore_btn = QPushButton(tr("dlg_backup_btn_restore"))
-        restore_btn.setObjectName("PrimaryButton")
-        restore_btn.setEnabled(len(backups) > 0)
-        restore_btn.clicked.connect(self._on_restore)
-        btns.addWidget(restore_btn)
+        self.feedback_label = QLabel("")
+        self.feedback_label.setStyleSheet("color: #4ade80; font-size: 12px; font-weight: 600;")
+        self.feedback_label.setVisible(False)
+        layout.addWidget(self.feedback_label)
+
+        btns = QHBoxLayout()
+        btns.setSpacing(8)
+
+        self.create_btn = QPushButton(tr("dlg_backup_btn_create"))
+        self.create_btn.clicked.connect(self._on_create_manual_backup)
+        btns.addWidget(self.create_btn)
+
+        btns.addStretch(1)
+
+        close_btn = QPushButton(tr("btn_close"))
+        close_btn.clicked.connect(self.reject)
+        btns.addWidget(close_btn)
+
+        self.restore_btn = QPushButton(tr("dlg_backup_btn_restore"))
+        self.restore_btn.setObjectName("PrimaryButton")
+        self.restore_btn.clicked.connect(self._on_restore)
+        btns.addWidget(self.restore_btn)
         layout.addLayout(btns)
+
+        self._populate_backups()
+
+    def _populate_backups(self, select_path: Path | None = None) -> None:
+        backups = self.store.list_backups()
+        self.list_widget.clear()
+
+        select_row = 0 if backups else -1
+        for idx, b in enumerate(backups):
+            item = QListWidgetItem(_format_backup_label(b))
+            item.setData(Qt.ItemDataRole.UserRole, str(b))
+            item.setSizeHint(QSize(0, 40))
+            self.list_widget.addItem(item)
+            if select_path is not None and b == select_path:
+                select_row = idx
+
+        has_backups = len(backups) > 0
+        self.empty_label.setVisible(not has_backups)
+        if select_row >= 0:
+            self.list_widget.setCurrentRow(select_row)
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        self.restore_btn.setEnabled(self.list_widget.currentItem() is not None)
+
+    def _on_create_manual_backup(self) -> None:
+        try:
+            created = self.store.create_backup(manual=True)
+        except PredatorStorageError as exc:
+            QMessageBox.critical(self, tr("dlg_error_backup_title"), str(exc))
+            return
+        if created is not None:
+            label = _format_backup_label(created)
+            self.created_backup_label = label
+            self._populate_backups(select_path=created)
+            self.feedback_label.setText(f"✓ {tr('dlg_backup_created', label=label)}")
+            self.feedback_label.setVisible(True)
 
     def _on_restore(self) -> None:
         item = self.list_widget.currentItem()
@@ -1020,16 +1086,7 @@ class MainWindow(QMainWindow):
         menu.exec(self.apps_list.viewport().mapToGlobal(pos))
 
     def _on_open_backups(self) -> None:
-        backups = self.store.list_backups()
-        if not backups:
-            QMessageBox.information(
-                self,
-                tr("dlg_no_backups_title"),
-                tr("dlg_no_backups_body"),
-            )
-            return
-
-        dlg = BackupRestoreDialog(backups, parent=self)
+        dlg = BackupRestoreDialog(self.store, parent=self)
         if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_backup is not None:
             try:
                 state = self.store.restore_backup(dlg.selected_backup)
@@ -1038,6 +1095,10 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(state.last_message, 7000)
             except PredatorStorageError as exc:
                 QMessageBox.critical(self, tr("dlg_error_restore_title"), str(exc))
+        elif dlg.created_backup_label:
+            self.statusBar().showMessage(
+                tr("dlg_backup_created", label=dlg.created_backup_label), 6000
+            )
 
     def closeEvent(self, event) -> None:
         self.store.disconnect()

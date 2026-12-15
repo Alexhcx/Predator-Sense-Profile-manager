@@ -140,12 +140,17 @@ class PredatorSenseStore:
         if not self.sync_state.last_message:
             self.sync_state.last_message = tr("sync_loaded_offline")
 
-    def create_backup(self) -> Path | None:
+    def create_backup(self, manual: bool = False) -> Path | None:
         """Create a timestamped backup of config.json and UserAppInfo.json."""
         if not self.config_path.exists():
+            if manual:
+                raise PredatorStorageError(
+                    tr("err_config_not_found", path=self.config_path)
+                )
             return None
         timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")[:-3]
-        dest_dir = self.backup_root / timestamp
+        folder_name = f"{timestamp}_manual" if manual else timestamp
+        dest_dir = self.backup_root / folder_name
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         shutil.copy2(self.config_path, dest_dir / "config.json")
