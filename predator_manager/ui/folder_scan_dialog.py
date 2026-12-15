@@ -84,6 +84,7 @@ class FolderScanDialog(QDialog):
         # Candidate list
         self.list_widget = QListWidget()
         self.list_widget.setObjectName("AppsList")
+        self.list_widget.setSpacing(6)
         self.list_widget.itemChanged.connect(self._on_item_changed)
         layout.addWidget(self.list_widget, 1)
 
